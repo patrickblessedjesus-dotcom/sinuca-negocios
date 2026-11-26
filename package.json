@@ -1,0 +1,9 @@
+{
+  "name": "sinuca-negocios",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Assistente de eventos e patrocínio no WhatsApp do influenciador de sinuca",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
