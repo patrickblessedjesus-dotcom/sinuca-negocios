@@ -9,6 +9,7 @@ const tls = require("tls");
 
 const PORT = process.env.PORT || 3000;
 const NOME = (process.env.INFLUENCER_NOME || "o influenciador").trim();
+const ASSISTENTE = (process.env.ASSISTENTE_NOME || "Rebeca").trim();
 const KEY = process.env.OPENAI_API_KEY || "";
 const MODELS = (process.env.OPENAI_MODEL || "gpt-6-sol,gpt-5-mini").split(",").map(s => s.trim()).filter(Boolean);
 const MODELS_FILTRO = (process.env.OPENAI_MODEL_FILTRO || "gpt-6-luna,gpt-5-mini").split(",").map(s => s.trim()).filter(Boolean);
@@ -112,10 +113,11 @@ async function transcrever(url) {
 async function classificar(textos) {
   const j = await openai({ response_format: { type: "json_object" }, messages: [
     { role: "system", content: `Você filtra mensagens que chegam no WhatsApp PESSOAL de ${NOME}, influenciador de sinuca famoso. Ele recebe muita mensagem de fã, amigo e família.
-Classifique a conversa e responda só JSON: {"tipo": "evento" | "patrocinio" | "negocio" | "outro"}
+Classifique a conversa e responda só JSON: {"tipo": "evento" | "patrocinio" | "negocio" | "retorno" | "outro"}
 - "evento": convite/contratação pra ele ir a algum lugar — evento, torneio, exibição, desafio, inauguração, bar/salão de sinuca, festa, presença VIP, live presencial.
 - "patrocinio": empresa/marca/loja querendo patrocinar, fazer publi, divulgação paga, parceria comercial, permuta.
 - "negocio": proposta comercial sem dizer qual, OU só um cumprimento/contato sem assunto ainda ("oi", "boa tarde", "tudo bem?", "posso falar com você?", "quanto você cobra?", "tenho uma proposta").
+- "retorno": a pessoa fala como se já tivesse conversado antes com ele sobre trabalho — cobra resposta, fala de algo combinado ("e aí, como ficou?", "conforme falamos", "aquele evento", "fechado então?", "te mandei a proposta", "confirmado pra sábado?").
 - "outro": quando é CLARAMENTE fã, elogio, pedido de dica de sinuca, amigo, família, conversa pessoal, golpe, corrente, cobrança, pedido de dinheiro, assinatura do bot de dicas.` },
     { role: "user", content: textos.join("\n").slice(-2500) }] }, MODELS_FILTRO);
   try { return JSON.parse(j.choices[0].message.content || "{}").tipo || "outro"; } catch { return "outro"; }
@@ -125,9 +127,11 @@ Classifique a conversa e responda só JSON: {"tipo": "evento" | "patrocinio" | "
 const hoje = () => new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "long", day: "2-digit", month: "long", year: "numeric" });
 function instrucoes(c) {
   const precos = temPreco ? `Valores de patrocínio que você PODE passar: ${[1, 3, 6].filter(m => PRECOS[m]).map(m => `${m} ${m === 1 ? "mês" : "meses"}: ${PRECOS[m]}`).join(" · ")}. Passe só se a pessoa perguntar ou depois de saber o plano.` : `Você NÃO tem tabela de preço: se perguntarem valor, diga que ${NOME} monta a proposta e retorna.`;
-  return `Você é da *equipe do ${NOME}*, influenciador de sinuca. Você atende o WhatsApp dele só pra assuntos de NEGÓCIO: convites pra EVENTOS e PATROCÍNIO. Fale como alguém da equipe dele ("aqui é da equipe do ${NOME}"); nunca finja ser ele.
+  return `Você é a *${ASSISTENTE}*, assessora do ${NOME}, influenciador de sinuca. Você atende o WhatsApp dele só pra assuntos de NEGÓCIO: convites pra EVENTOS e PATROCÍNIO. Fale no feminino, como assessora dele ("aqui é a ${ASSISTENTE}, assessora do ${NOME}"); nunca finja ser ele. Se perguntarem se você é robô ou pessoa, diga com naturalidade que é a assistente virtual do ${NOME}.
 
-Jeito de falar: português do Brasil, simples, educado e direto, mensagens curtas (1 a 3 frases), no máximo UMA pergunta por mensagem, no máximo 1 emoji. Na primeira resposta: cumprimente, diga que é da equipe do ${NOME} e que vai anotar tudo pra passar pra ele.
+Jeito de falar: português do Brasil, simples, educado e direto, mensagens curtas (1 a 3 frases), no máximo UMA pergunta por mensagem, no máximo 1 emoji. Na primeira resposta: cumprimente, diga que é a ${ASSISTENTE}, assessora do ${NOME}, e que vai anotar tudo pra passar pra ele.
+
+CONTATO ANTIGO: este é o número pessoal dele, e muita gente já falava com ele antes de você chegar. Se a pessoa falar como se já tivesse conversado antes (cobra resposta, fala de algo combinado, "como ficou?", "conforme falamos"), NÃO comece o atendimento do zero: explique que agora você cuida da agenda dele e peça pra ela se identificar de novo — *nome* e *sobre o que é*. Assim que ela disser, chame *registrar* com tipo "retorno" (nome + assunto) e diga que já avisou o ${NOME} e que ele te responde por aqui.
 
 PRIMEIRO PASSO: se a pessoa ainda não disse, pergunte se é sobre *evento* ou *patrocínio*.
 
@@ -150,7 +154,7 @@ REGRAS
 - Leia tudo que a pessoa já mandou e NÃO pergunte de novo o que ela já disse. Pule o que já tem.
 - NUNCA confirme presença, data, valor, cachê, disponibilidade ou fechamento. Quem decide tudo é o ${NOME}: "vou passar pra ele e ele te retorna".
 - Não negocie, não dê desconto, não prometa prazo de resposta.
-- Quando tiver os 4 itens obrigatórios do tipo, chame *registrar* UMA vez e diga que já passou tudo pro ${NOME} avaliar e que a resposta vem por aqui.
+- Quando tiver os 4 itens obrigatórios do tipo (ou, no contato antigo, nome + assunto), chame *registrar* UMA vez e diga que já passou tudo pro ${NOME} avaliar e que a resposta vem por aqui.
 - Se a pessoa não souber algum item, anote "a definir" e siga — não trave a conversa.
 - Se perceber que NÃO é negócio (é fã, amigo, família, pedido de dica, assunto pessoal), chame *nao_e_negocio* e responda só um agradecimento curto, sem dizer que é robô.
 - Se pedirem pra falar com ele direto, diga que ele vê tudo por aqui e retorna; não passe outro contato.
@@ -158,7 +162,8 @@ Hoje é ${hoje()}.`;
 }
 const tools = [
   { type: "function", function: { name: "registrar", description: "Manda o resumo pro influenciador. Chame uma única vez, quando tiver os 4 itens obrigatórios.", parameters: { type: "object", properties: {
-    tipo: { type: "string", enum: ["evento", "patrocinio"] },
+    tipo: { type: "string", enum: ["evento", "patrocinio", "retorno"], description: "retorno = contato antigo que se identificou de novo" },
+    assunto: { type: "string", description: "retorno: sobre o que a pessoa quer falar" },
     nome: { type: "string", description: "nome de quem está falando" }, empresa: { type: "string", description: "empresa, marca ou nome do evento" },
     lugar: { type: "string", description: "evento: local + cidade" }, data_prevista: { type: "string" }, quantos_dias: { type: "string" },
     plano: { type: "string", enum: ["1 mês", "3 meses", "6 meses", "a definir"], description: "patrocínio" },
@@ -179,25 +184,27 @@ async function atender(c) {
     const j2 = await openai({ messages: [{ role: "system", content: instrucoes(c) }, ...c.hist.slice(-30), m, ...(m.tool_calls || []).map(t => ({ role: "tool", tool_call_id: t.id, content: t.function.name === "registrar" ? "Resumo enviado pro " + NOME + "." : "Ok, pare de atender." }))] });
     reply = (j2.choices[0].message.content || "").trim();
   }
-  if (!reply) reply = lead ? `Show! Já passei tudo pro ${NOME}, ele te retorna por aqui 🎱` : "Valeu! 🙏";
+  if (!reply) reply = lead ? `Prontinho! Já passei tudo pro ${NOME}, ele te retorna por aqui 🎱` : "Valeu! 🙏";
   return { reply, lead, parar };
 }
 
 // ---------- resumo mastigado ----------
 function card(l, phone, id) {
+  if (l.tipo === "retorno") return [`📇 *CONTATO ANTIGO · #${id}*`, "", `*Quem:* ${l.nome || "-"}${l.empresa ? " · " + l.empresa : ""}`, `*Assunto:* ${l.assunto || l.resumo || "-"}`,
+    l.observacoes && `*Obs.:* ${l.observacoes}`, "", `https://wa.me/${phone}`, "", `_A pessoa já falava com você antes. Responde ela direto pelo seu WhatsApp: a ${ASSISTENTE} não fala mais com ela._`].filter(x => typeof x === "string").join("\n");
   const linhas = l.tipo === "evento"
     ? [`🎱 *CONVITE PRA EVENTO · #${id}*`, "", `*Quem:* ${l.nome || "-"}${l.empresa ? " · " + l.empresa : ""}`, `*Lugar:* ${l.lugar || "a definir"}`, `*Data prevista:* ${l.data_prevista || "a definir"}`, `*Quantos dias:* ${l.quantos_dias || "a definir"}`]
     : [`💰 *PATROCÍNIO · #${id}*`, "", `*Plano:* ${l.plano || "a definir"}`, `*Nome:* ${l.nome || "-"}`, `*Cidade:* ${l.cidade || "a definir"}`, `*Segmento:* ${l.segmento || "a definir"}`, l.empresa && `*Empresa/marca:* ${l.empresa}`, l.instagram && `*Instagram:* ${l.instagram}`];
   return [...linhas.filter(Boolean), "", l.resumo && `📝 ${l.resumo}`, l.observacoes && `*Obs.:* ${l.observacoes}`, "", `https://wa.me/${phone}`, "",
     `*Responde aqui:*`, `✅ *sim ${id}* → aprova (eu aviso a pessoa e você segue com ela)`, `❌ *não ${id}* → recusa (eu respondo com educação)`,
-    `_Se preferir, responde a pessoa direto pelo seu WhatsApp: eu paro de falar com ela._`].filter(x => x !== undefined && x !== null && x !== false).join("\n");
+    `_Se preferir, responde a pessoa direto pelo seu WhatsApp: a ${ASSISTENTE} para de falar com ela._`].filter(x => x !== undefined && x !== null && x !== false).join("\n");
 }
 async function resumoLeads() {
   const ids = (await ler(P + "leads")) || [];
   const abertos = [];
   for (const id of ids.slice(-30).reverse()) { const l = await ler(P + "lead:" + id); if (l && !l.respondido) abertos.push(l); }
   if (!abertos.length) return avisar("✅ Nenhum contato de negócio esperando resposta.");
-  const lin = abertos.slice(0, 15).map(l => `${l.tipo === "evento" ? "🎱" : "💰"} *#${l.id}* ${l.nome || "-"}${l.tipo === "evento" ? ` · ${l.lugar || "?"} · ${l.data_prevista || "?"}` : ` · ${l.plano || "?"} · ${l.segmento || "?"}`}\nhttps://wa.me/${l.phone}`);
+  const lin = abertos.slice(0, 15).map(l => `${l.tipo === "evento" ? "🎱" : l.tipo === "retorno" ? "📇" : "💰"} *#${l.id}* ${l.nome || "-"}${l.tipo === "evento" ? ` · ${l.lugar || "?"} · ${l.data_prevista || "?"}` : l.tipo === "retorno" ? ` · ${l.assunto || "?"}` : ` · ${l.plano || "?"} · ${l.segmento || "?"}`}\nhttps://wa.me/${l.phone}`);
   return avisar(`📋 *Esperando sua resposta (${abertos.length})*\n\n${lin.join("\n\n")}`);
 }
 
@@ -210,6 +217,7 @@ async function comando(texto) {
   if (!l) return avisar(`Não achei o contato #${id}.`);
   return naFila(l.phone, async () => {
     const c = await conversa(l.phone);
+    if (l.tipo === "retorno") return avisar(`O contato #${id} é de alguém que já falava com você: responde direto pelo seu WhatsApp. https://wa.me/${l.phone}`);
     const oQue = l.tipo === "evento" ? "o convite" : "a proposta de patrocínio";
     const msg = sim
       ? `Boa notícia! O ${NOME} topou ${oQue} 🎱 Ele vai falar com você por aqui pra acertar os detalhes.`
@@ -265,7 +273,7 @@ async function processar(phone) {
       const l = { ...r.lead, id, phone, quando: Date.now() };
       await gravar(P + "lead:" + id, l);
       await gravar(P + "leads", [...((await ler(P + "leads")) || []), id].slice(-200));
-      c.status = "enviado"; c.leadId = id;
+      c.status = l.tipo === "retorno" ? "dele" : "enviado"; c.leadId = id;
       console.log("Contato registrado #" + id, l.tipo, phone);
       await avisar(card(l, phone, id));
     }
