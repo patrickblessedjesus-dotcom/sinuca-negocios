@@ -86,7 +86,8 @@ async function openai(body, modelos = MODELS) {
   let erro;
   for (const model of modelos) {
     const b = { ...body, model };
-    if (/^gpt-6/.test(model)) b.reasoning_effort = "low"; else if (/^gpt-5\.\d/.test(model)) b.reasoning_effort = "none"; else if (/^(gpt-5|o\d)/.test(model)) b.reasoning_effort = "low";
+    // gpt-6 com tools no chat/completions só aceita reasoning_effort "none"
+    if (/^gpt-6/.test(model)) b.reasoning_effort = body.tools ? "none" : "low"; else if (/^gpt-5\.\d/.test(model)) b.reasoning_effort = "none"; else if (/^(gpt-5|o\d)/.test(model)) b.reasoning_effort = "low";
     const r = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${KEY}` }, body: JSON.stringify(b), signal: AbortSignal.timeout(60000) });
     const j = await r.json().catch(() => ({}));
     if (r.ok) return j;
