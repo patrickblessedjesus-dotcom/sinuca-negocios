@@ -209,6 +209,7 @@ async function resumoLeads() {
 }
 
 async function comando(texto) {
+  if (/^\s*seguir\b/i.test(texto)) return seguir(texto);
   const m = texto.trim().match(/^(sim|s|ok|aprovad[oa]|aprovar|aprovo|topo|n[aã]o|nao|n|recusar|recuso|recusad[oa])\b\s*#?\s*(\d+)/i);
   if (/^\s*(resumo|lista|pendentes)/i.test(texto)) return resumoLeads();
   if (!m) return avisar("Comandos:\n✅ *sim 12* → aprova o contato #12\n❌ *não 12* → recusa o contato #12\n📋 *resumo* → quem está esperando resposta");
@@ -250,6 +251,10 @@ async function processar(phone) {
   const texto = b.partes.join("\n");
   if (!c.perfil && b.nome) c.perfil = b.nome;
   if (c.status === "dele") return;
+  if (c.status === "duvida") {
+    await avisar(`⏸️ *${c.perfil || "+" + phone}* mandou:\n"${texto.slice(0, 500)}"\n\nConversa pausada porque você respondeu alguém que eu não identifiquei. Se essa pessoa não é com você, manda *seguir ${phone.replace(/^55/, "")}*.\nhttps://wa.me/${phone}`);
+    return salvar(phone, c);
+  }
   if (c.status === "enviado") {
     await avisar(`💬 *${c.perfil || "+" + phone}* (contato #${c.leadId}) mandou:\n"${texto.slice(0, 500)}"\n\nhttps://wa.me/${phone}`);
     return salvar(phone, c);
@@ -278,13 +283,68 @@ async function processar(phone) {
   } catch (e) { console.error("Erro no atendimento", e.message || e); c.hist.pop(); await salvar(phone, c); }
 }
 
+// ---------- quando o WhatsApp esconde o número (@lid) ----------
+// Guarda nome/foto de quem escreveu nos últimos dias. Se o dono responder um código @lid desconhecido,
+// tenta achar a pessoa pelo nome/foto; se não der pra ter certeza, PAUSA as conversas recentes (na dúvida, fica quieta).
+const normNome = s => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+async function lembrarContato(phone, ev) {
+  const r = (await ler(P + "recentes")) || {};
+  r[phone] = { nome: normNome(ev.chatName || ev.senderName), foto: String(ev.photo || ev.senderPhoto || ""), quando: Date.now() };
+  const lim = Date.now() - 3 * 24 * 3600 * 1000;
+  await gravar(P + "recentes", Object.fromEntries(Object.entries(r).filter(([, v]) => v.quando > lim).sort((a, b) => b[1].quando - a[1].quando).slice(0, 200)));
+}
+async function acharPeloLid(lid, ev) {
+  const r = (await ler(P + "recentes")) || {};
+  const nome = normNome(ev.chatName), foto = String(ev.photo || "");
+  const porNome = nome ? Object.keys(r).filter(p => r[p].nome && r[p].nome === nome) : [];
+  const porFoto = foto ? Object.keys(r).filter(p => r[p].foto && r[p].foto === foto) : [];
+  const unico = porNome.length === 1 ? porNome[0] : porFoto.length === 1 ? porFoto[0] : null;
+  if (unico) { await gravar(P + "lid:" + lid, unico); console.log("Código @lid reconhecido pelo nome/foto", lid, unico); return { phone: unico }; }
+  return { candidatos: porNome.length ? porNome : Object.keys(r).filter(p => Date.now() - r[p].quando < 3 * 3600 * 1000) };
+}
+async function pausarNaDuvida(lid, ev, candidatos) {
+  const pausados = [];
+  for (const p of candidatos) {
+    const c = await conversa(p);
+    if (!LID_ATIVOS.includes(c.status)) continue;
+    c.statusAntes = c.status; c.status = "duvida"; await salvar(p, c);
+    pausados.push(p);
+  }
+  console.log("Dono respondeu um @lid desconhecido", lid, "· pausadas:", pausados.join(",") || "nenhuma");
+  if (!pausados.length) return;
+  const lista = [];
+  for (const p of pausados) { const c = await conversa(p); lista.push(`• ${c.perfil || (c.pedido && c.pedido.nome) || "sem nome"} (+${p})`); }
+  await LID_AVISAR(`⚠️ *${LID_QUEM}* · Você respondeu alguém que o WhatsApp não me mostrou o número${ev.chatName ? ` (aparece como *${String(ev.chatName).slice(0, 40)}*)` : ""}.\n\nPra não falar por cima de você, pausei:\n${lista.join("\n")}\n\nSe alguma dessas NÃO é com você, manda *seguir* + o número, ex.: *seguir ${pausados[0].replace(/^55/, "")}*`);
+}
+async function seguir(texto) {
+  let n = texto.replace(/\D/g, ""); if (n.length === 10 || n.length === 11) n = "55" + n;
+  if (!n) return LID_AVISAR("Manda *seguir* + o número, ex.: *seguir 11999999999*");
+  const c = await conversa(n);
+  if (c.status !== "duvida") return LID_AVISAR(`Não tem conversa pausada com +${n}.`);
+  c.status = c.statusAntes || LID_PADRAO; delete c.statusAntes; await salvar(n, c);
+  console.log("Voltou a atender", n);
+  return LID_AVISAR(`✅ Voltei a atender +${n}.`);
+}
+
+const LID_ATIVOS = ["nada", "lead"], LID_PADRAO = "lead", LID_QUEM = ASSISTENTE + " · " + NOME;
+const LID_AVISAR = msg => avisar(msg);
 const lidsDoEvento = ev => { const a = new Set(); for (const v of Object.values(ev || {})) if (typeof v === "string" && /^\d{6,}@lid$/.test(v)) a.add(v.replace(/\D/g, "")); return [...a]; };
 async function receber(ev) {
   if (ev.connectedPhone && !meuNumero) meuNumero = String(ev.connectedPhone).replace(/\D/g, "");
   let phone = String(ev.phone || "").replace(/\D/g, "");
   const ehLid = String(ev.phone || "").includes("@lid");
-  if (!ev.fromMe && !ehLid && phone && !ev.isGroup) for (const l of lidsDoEvento(ev)) gravar(P + "lid:" + l, phone);
-  if (ev.fromMe && ehLid) { const real = await ler(P + "lid:" + phone); if (real) phone = String(real); }
+  if (!ev.fromMe && !ehLid && phone && !ev.isGroup && !ev.isNewsletter && phone !== AVISAR_FIXO && phone !== meuNumero) { for (const l of lidsDoEvento(ev)) gravar(P + "lid:" + l, phone); lembrarContato(phone, ev).catch(() => {}); }
+  if (ev.fromMe && ehLid && ev.type === "ReceivedCallback" && !ev.isGroup) {
+    const real = await ler(P + "lid:" + phone);
+    if (real) phone = String(real);
+    else {
+      if (ev.fromApi || enviadosPeloBot.has(String(ev.messageId))) return;
+      const quando0 = Number(ev.momment || 0); if (quando0 && Date.now() - quando0 > 5 * 60 * 1000) return;
+      const a = await acharPeloLid(phone, ev);
+      if (a.phone) phone = a.phone;
+      else { await new Promise(r => setTimeout(r, 4000)); if (enviadosPeloBot.has(String(ev.messageId))) return; return pausarNaDuvida(phone, ev, a.candidatos); }
+    }
+  }
   if (ev.type && ev.type !== "ReceivedCallback") return;
   if (!phone || ev.isGroup || ev.isNewsletter || ev.broadcast || ev.isStatusReply || (String(ev.phone).includes("@") && !(ev.fromMe && ehLid))) return;
   if (ev.messageId) { if (vistos.has(ev.messageId)) return; vistos.add(ev.messageId); }
